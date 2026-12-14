@@ -1,0 +1,13 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const source = fs.readFileSync(require.resolve('../check-core.js'), 'utf8');
+const api = vm.runInNewContext(`${source}\n({ normalizeContext, validateAnswer, explanationPreview })`, { URL });
+const context = api.normalizeContext('Study Spanish verbs', { title: 'Spanish verb conjugations', url: 'https://Language.Example.org/verbs?secret=1' }, true);
+assert.equal(context.hostname, 'language.example.org');
+assert.equal(JSON.stringify(context).includes('secret'), false);
+const good = { assessment: 'aligned', explanation: 'This title directly names Spanish verbs.', evidence: ['Spanish verb'], suggested_action: 'stay', next_step: 'Continue studying verbs.' };
+assert.equal(api.validateAnswer(JSON.stringify(good), context).assessment, 'aligned');
+for (const bad of ['oops', JSON.stringify({ ...good, extra: 1 }), JSON.stringify({ ...good, evidence: ['fabricated'] }), JSON.stringify({ ...good, suggested_action: 'return_to_start' })]) assert.throws(() => api.validateAnswer(bad, context));
+assert.equal(api.explanationPreview('{"explanation":"Hello\\u0020wor'), 'Hello wor');
+console.log('Core checks passed');

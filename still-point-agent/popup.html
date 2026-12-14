@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Still Point</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <div class="watch">
+    <div class="case">
+      <div class="lid" aria-hidden="true"><span>SP</span></div>
+      <main>
+        <header>Still Point</header>
+        <button id="close" class="close" type="button" aria-label="Close watch">×</button>
+        <section class="reading" aria-label="Timer">
+          <h1 id="heading" tabindex="-1">Still Point</h1>
+          <div id="countdown" role="timer" hidden></div>
+          <p id="detail" hidden></p>
+        </section>
+        <button id="agent-open" type="button">Check this page</button>
+        <div id="actions" hidden>
+          <button id="break" class="dial-button primary" type="button" aria-label="Take a break">
+            <span class="dial-icon" aria-hidden="true">Ⅱ</span><span>Break</span>
+          </button>
+          <button id="keep" class="dial-button" type="button" aria-label="Keep going">
+            <span class="dial-icon" aria-hidden="true">▸</span><span id="keep-label">Go</span>
+          </button>
+          <button id="back" class="dial-button" type="button" aria-label="Back to start">
+            <span class="dial-icon" aria-hidden="true">↶</span><span>Back</span>
+          </button>
+        </div>
+        <div class="settings" id="settings" hidden>
+          <form id="interval-form">
+            <input id="interval" type="number" min="1" max="1440" step="1" required aria-label="Reminder interval in minutes" title="Reminder interval in minutes">
+            <label for="interval">min</label>
+          </form>
+          <span aria-hidden="true" class="divider">◆</span>
+          <button id="intention-toggle" type="button" aria-controls="intention-compartment" aria-expanded="false">Intention</button>
+        </div>
+        <div id="intention-compartment" class="compartment" inert aria-hidden="true">
+          <form id="intention-form">
+            <label for="intention">Intention</label>
+            <div class="editor">
+              <input id="intention" maxlength="120" autocomplete="off">
+              <button id="intention-close" class="close" type="submit" aria-label="Close and save intention">×</button>
+            </div>
+          </form>
+        </div>
+        <p id="status" role="status"></p>
+      </main>
+    </div>
+  </div>
+</body>
+</html>
