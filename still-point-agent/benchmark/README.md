@@ -1,6 +1,6 @@
 # Baseline v1 results
 
-These results were collected before the automatic reminder flow included visible page text. They document the earlier title-and-hostname prompt. Rerun the benchmark with representative page text before comparing the new in-watch behavior.
+These results were collected before the automatic reminder flow included visible page text and before the courteous in-watch response tone was added. They document the earlier title-and-hostname prompt. Rerun the benchmark with representative page text before comparing the current behavior.
 
 Run date: 2026-12-14. The frozen fixture set has 20 cases, repeated three times on each model. Both models used the same prompt, JSON schema, local validator, 512 output-token cap, and temperature 0. Results are in `runs-2026-12-14.jsonl`.
 
