@@ -1,7 +1,8 @@
-function showPocketWatch(toggle) {
+function showPocketWatch(toggle, checkId = "", watchToken = "") {
   const marker = "__stillPointDismiss";
   if (globalThis[marker]) {
-    if (toggle) globalThis[marker]();
+    if (toggle) globalThis[marker].close();
+    if (checkId) globalThis[marker].setCheck(checkId, watchToken);
     return;
   }
 
@@ -21,6 +22,7 @@ function showPocketWatch(toggle) {
   frame.style.cssText = "display:block;border:0;background:transparent;border-radius:50%;pointer-events:auto";
   const url = new URL(chrome.runtime.getURL("popup.html"));
   url.searchParams.set("overlay", "1");
+  if (checkId) { url.searchParams.set("check", checkId); url.searchParams.set("token", watchToken); }
   frame.src = url.href;
   hanger.append(chain, crown, frame);
   root.append(hanger);
@@ -96,9 +98,14 @@ function showPocketWatch(toggle) {
 
   const fallback = setTimeout(() => {
     dismiss();
-    if (toggle) chrome.runtime.sendMessage({ type: "open-standalone" }).catch(console.error);
+    // The watch stays on the page; an injection failure has no window fallback.
   }, 1800);
-  globalThis[marker] = requestClose;
+  globalThis[marker] = { close: requestClose, setCheck(id, token) {
+    const next = new URL(frame.src);
+    next.searchParams.set("check", id);
+    next.searchParams.set("token", token);
+    frame.src = next.href;
+  } };
   addEventListener("message", receive);
   addEventListener("resize", position);
   addEventListener("keydown", escape);

@@ -39,7 +39,14 @@ async function save(state) {
   return state;
 }
 
-async function currentState() {
+let stateTransition = Promise.resolve();
+function currentState() {
+  const result = stateTransition.then(loadCurrentState);
+  stateTransition = result.catch(() => {});
+  return result;
+}
+
+async function loadCurrentState() {
   const { state } = await chrome.storage.session.get("state");
   if (!state) {
     const { interval = DEFAULT_INTERVAL } = await chrome.storage.local.get("interval");
@@ -48,7 +55,8 @@ async function currentState() {
   if (state.deadline && state.deadline <= Date.now()) {
     const phase = state.phase === "break" ? "ready" : "reminder";
     const next = await save({ ...state, phase, deadline: null });
-    await showAutomaticReminder().catch(console.error);
+    if (phase === "reminder") await startReminderCheck(next).catch(console.error);
+    else await showAutomaticReminder().catch(console.error);
     return next;
   }
   return state;
@@ -60,6 +68,11 @@ async function handle(message, sender) {
   switch (message.type) {
     case "get":
       return state;
+    case "set-model": {
+      if (!Object.hasOwn(MODEL_IDS, message.model)) throw Error("Unknown model");
+      await chrome.storage.local.set({ model: message.model });
+      return state;
+    }
     case "set-interval": {
       const minutes = message.minutes;
       if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
@@ -98,14 +111,6 @@ async function handle(message, sender) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if (message.type === "open-agent") {
-    openAgent(sender).then(() => reply({}), error => reply({ error: error.message }));
-    return true;
-  }
-  if (message.type === "open-standalone" && sender.tab) {
-    openStandalone(sender.tab.id).then(() => reply({}), () => reply({ error: true }));
-    return true;
-  }
   serialize(() => handle(message, sender)).then(state => reply({ state }), () => reply({ error: true }));
   return true;
 });
@@ -124,18 +129,8 @@ chrome.tabs.onRemoved.addListener(tabId => {
 serialize(async () => syncReminder(await currentState()));
 
 
-async function openStandalone(tabId) {
-  const url = new URL(chrome.runtime.getURL("popup.html"));
-  url.searchParams.set("source", tabId);
-  await chrome.windows.create({ url: url.href, type: "popup", width: 395, height: 450 });
-}
-
-async function showWatch(tabId, toggle) {
-  await chrome.scripting.executeScript({
-    target: { tabId },
-    func: showPocketWatch,
-    args: [toggle]
-  });
+async function showWatch(tabId, toggle, checkId = "", watchToken = "") {
+  await chrome.scripting.executeScript({ target: { tabId }, func: showPocketWatch, args: [toggle, checkId, watchToken] });
 }
 
 async function showAutomaticReminder() {
@@ -147,96 +142,133 @@ async function showAutomaticReminder() {
 }
 
 chrome.action.onClicked.addListener(async tab => {
-  try {
-    await showWatch(tab.id, true);
-  } catch {
-    await openStandalone(tab.id);
-  }
+  if (!tab?.id || !/^https?:/.test(tab.url ?? "")) return;
+  const state = await currentState();
+  await showWatch(tab.id, true, state.checkTabId === tab.id ? state.checkId : "", state.checkTabId === tab.id ? state.watchToken : "").catch(console.error);
 });
 
-async function openAgent(sender) {
-  if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL("popup.html"))) throw Error("Open the watch first.");
-  const query = new URL(sender.url).searchParams;
-  const sourceId = sender.tab?.url?.startsWith("http") ? sender.tab.id : Number(query.get("source"));
-  const source = await chrome.tabs.get(sourceId).catch(() => null);
-  if (!source || !/^https?:\/\//.test(source.url || "")) throw Error("Open an HTTP or HTTPS page first.");
-  const window = await chrome.windows.create({ url: chrome.runtime.getURL("agent.html"), type: "popup", width: 460, height: 660 });
-  const agentTabId = window.tabs?.[0]?.id;
-  if (!agentTabId) throw Error("Could not open the check window.");
-  const { agentSources = {} } = await chrome.storage.session.get("agentSources");
-  agentSources[agentTabId] = { sourceId, sourceWindowId: source.windowId };
-  await chrome.storage.session.set({ agentSources });
+function visiblePageText() {
+  if (!document.body) return "";
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const lines = [];
+  let length = 0;
+  while (walker.nextNode() && length < 4000) {
+    const node = walker.currentNode;
+    const parent = node.parentElement;
+    if (!parent || parent.closest('form, input, textarea, select, [contenteditable], script, style, noscript')) continue;
+    const style = getComputedStyle(parent);
+    if (style.display === "none" || style.visibility === "hidden") continue;
+    const text = node.textContent.replace(/\s+/g, " ").trim();
+    if (text) { lines.push(text); length += text.length + 1; }
+  }
+  return lines.join(" ").slice(0, 4000);
 }
 
-chrome.runtime.onConnect.addListener(port => {
-  if (port.name !== "agent" || port.sender?.id !== chrome.runtime.id || port.sender?.url !== chrome.runtime.getURL("agent.html") || !port.sender.tab?.id) return port.disconnect();
-  const agentTabId = port.sender.tab.id;
-  let controller;
-  let requestId;
-  let displayedContext;
-  port.onDisconnect.addListener(() => controller?.abort());
-  port.onMessage.addListener(async message => {
-    try {
-      if (message.type === "cancel") { controller?.abort(); controller = null; return; }
-      const { agentSources = {}, keys = {}, model = "flash_lite" } = await chrome.storage.session.get(["agentSources", "keys", "model"]);
-      const sourceRef = agentSources[agentTabId];
-      if (!sourceRef) throw Error("This check window is no longer linked to a page. Open it from the watch again.");
-      const source = await chrome.tabs.get(sourceRef.sourceId).catch(() => null);
-      if (!source || source.windowId !== sourceRef.sourceWindowId) throw Error("The source page closed.");
-      const state = await currentState();
-      const startTab = state.tabId ? await chrome.tabs.get(state.tabId).catch(() => null) : null;
-      const context = normalizeContext(state.intention, source, Boolean(startTab));
-      if (message.type === "init") { displayedContext = JSON.stringify(context); port.postMessage({ type: "init", context, model, models: MODEL_IDS, hasKeys: { flash_lite: Boolean(keys.flash_lite), flash: Boolean(keys.flash) } }); return; }
-      if (message.type === "settings") {
-        if (!Object.hasOwn(MODEL_IDS, message.model)) throw Error("Unknown model");
-        const updated = { ...keys };
-        if (typeof message.key === "string" && message.key.trim()) updated[message.model] = message.key.trim();
-        await chrome.storage.session.set({ model: message.model, keys: updated });
-        port.postMessage({ type: "settings", model: message.model, hasKeys: { flash_lite: Boolean(updated.flash_lite), flash: Boolean(updated.flash) } });
-        return;
-      }
-      if (message.type !== "start" || controller) return;
-      if (!displayedContext || displayedContext !== JSON.stringify(context)) throw Error("The page or intention changed. Reopen the check from the watch.");
-      if (!Object.hasOwn(MODEL_IDS, message.model)) throw Error("Unknown model");
-      if (!keys[message.model]) throw Error("Add an API key in settings first.");
-      controller = new AbortController(); requestId = message.requestId;
-      const activeController = controller;
-      runCheck(port, requestId, message.model, keys[message.model], context, controller.signal).finally(() => { if (controller === activeController) controller = null; });
-    } catch (error) { port.postMessage({ type: "error", requestId: message.requestId, message: error.message }); }
-  });
-});
+const watchPorts = new Set();
+let activeCheck;
 
-async function runCheck(port, requestId, model, key, context, signal) {
-  let retry;
+async function publishCheck(progress) {
+  const { state, checkProgress } = await chrome.storage.session.get(["state", "checkProgress"]);
+  if (state?.checkId !== progress.checkId || (checkProgress?.checkId === progress.checkId && checkProgress.type === "cancelled" && progress.type !== "cancelled")) return;
+  await chrome.storage.session.set({ checkProgress: progress });
+  for (const port of watchPorts) {
+    try { port.postMessage(progress); } catch { watchPorts.delete(port); }
+  }
+}
+
+async function startReminderCheck(state) {
+  activeCheck?.controller.abort();
+  const window = await chrome.windows.getLastFocused({ windowTypes: ["normal"] });
+  if (!window.focused) return;
+  const [tab] = await chrome.tabs.query({ active: true, windowId: window.id });
+  if (!tab?.id || !/^https?:\/\//.test(tab.url || "")) return;
+  const checkId = crypto.randomUUID();
+  const watchToken = crypto.randomUUID();
+  const linked = await save({ ...state, checkId, watchToken, checkTabId: tab.id });
+  await publishCheck({ type: "waiting", checkId, message: "Reading this page…" });
+  const controller = new AbortController();
+  activeCheck = { checkId, controller };
+  await showWatch(tab.id, false, checkId, watchToken).catch(console.error);
+  runReminderCheck(linked, tab, controller.signal).finally(() => {
+    if (activeCheck?.checkId === checkId) activeCheck = null;
+  });
+}
+
+async function runReminderCheck(state, tab, signal) {
+  const checkId = state.checkId;
   try {
+    if (!state.intention) throw Error("Save an intention to get an attention check next time.");
+    const [{ result: pageText }] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: visiblePageText });
+    const currentTab = await chrome.tabs.get(tab.id);
+    if (currentTab.url !== tab.url) throw Error("The page changed while it was being checked.");
+    const startTab = state.tabId ? await chrome.tabs.get(state.tabId).catch(() => null) : null;
+    const context = normalizeContext(state.intention, currentTab, Boolean(startTab), pageText || "");
+    const { model = "flash_lite" } = await chrome.storage.local.get("model");
+    const response = await fetch(chrome.runtime.getURL("gemini-key.txt"));
+    if (!response.ok) throw Error("Add gemini-key.txt to the extension package and reload it.");
+    const key = (await response.text()).trim();
+    if (!key) throw Error("The packaged Gemini key is empty.");
+    if (signal.aborted) return;
+    let retry;
     for (let attempt = 1; attempt <= 2; attempt++) {
+      if (signal.aborted) return;
       let raw = "";
       const timeout = new AbortController();
       const timer = setTimeout(() => timeout.abort(), 25000);
       const abort = () => timeout.abort();
       signal.addEventListener("abort", abort, { once: true });
-      port.postMessage({ type: "attempt", requestId, attempt });
+      await publishCheck({ type: "attempt", checkId, attempt, message: attempt === 2 ? "Checking the reply again…" : "Checking this page…" });
       try {
         for await (const event of modelStream(model, key, buildPrompt(context, retry), timeout.signal)) {
-          if (signal.aborted) throw Error("Cancelled");
+          if (signal.aborted) return;
           if (event.type === "text") {
             raw += event.text;
             if (raw.length > 10000) throw Error("Response exceeded the size limit");
-            port.postMessage({ type: "preview", requestId, text: explanationPreview(raw) });
-          } else port.postMessage({ ...event, requestId, attempt });
+            const text = explanationPreview(raw);
+            if (text) await publishCheck({ type: "preview", checkId, attempt, text });
+          }
         }
       } finally { clearTimeout(timer); signal.removeEventListener("abort", abort); }
       if (signal.aborted) return;
       try {
         const answer = validateAnswer(raw, context);
-        port.postMessage({ type: "complete", requestId, answer, attempt });
+        await publishCheck({ type: "complete", checkId, answer, attempt });
         return;
       } catch (error) {
         retry = { error: error.message, raw };
-        if (attempt === 2) port.postMessage({ type: "invalid", requestId, message: error.message });
+        if (attempt === 2) await publishCheck({ type: "invalid", checkId, message: "Could not validate the model reply." });
       }
     }
   } catch (error) {
-    if (!signal.aborted) port.postMessage({ type: "error", requestId, message: error.name === "AbortError" ? "Request timed out after 25 seconds." : error.message });
+    if (!signal.aborted) await publishCheck({ type: "error", checkId, message: error.name === "AbortError" ? "The model request timed out." : error.message });
   }
 }
+
+chrome.runtime.onConnect.addListener(async port => {
+  if (port.name !== "watch" || port.sender?.id !== chrome.runtime.id || !port.sender.url?.startsWith(chrome.runtime.getURL("popup.html"))) return port.disconnect();
+  const state = await currentState();
+  const params = new URL(port.sender.url).searchParams;
+  const sourceId = port.sender.tab?.id;
+  if (!state.checkId || params.get("check") !== state.checkId || params.get("token") !== state.watchToken || sourceId !== state.checkTabId) return port.disconnect();
+  watchPorts.add(port);
+  const { checkProgress } = await chrome.storage.session.get("checkProgress");
+  if (checkProgress?.checkId === state.checkId) {
+    if (["waiting", "attempt", "preview"].includes(checkProgress.type) && activeCheck?.checkId !== state.checkId) {
+      const interrupted = { type: "error", checkId: state.checkId, message: "The check was interrupted. It will run again at the next reminder." };
+      await publishCheck(interrupted);
+    } else port.postMessage(checkProgress);
+  }
+  port.onMessage.addListener(message => {
+    if (message.type === "cancel" && activeCheck?.checkId === state.checkId) {
+      activeCheck.controller.abort();
+      publishCheck({ type: "cancelled", checkId: state.checkId, message: "Cancelled." });
+    }
+  });
+  port.onDisconnect.addListener(() => {
+    watchPorts.delete(port);
+    if (activeCheck?.checkId === state.checkId) {
+      activeCheck.controller.abort();
+      publishCheck({ type: "cancelled", checkId: state.checkId, message: "Cancelled." });
+    }
+  });
+});

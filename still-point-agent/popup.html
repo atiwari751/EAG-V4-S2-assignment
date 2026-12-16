@@ -19,7 +19,12 @@
           <div id="countdown" role="timer" hidden></div>
           <p id="detail" hidden></p>
         </section>
-        <button id="agent-open" type="button">Check this page</button>
+        <section id="check-panel" hidden aria-label="Attention check">
+          <p id="check-status" role="status" aria-live="polite"></p>
+          <p id="check-explanation"></p>
+          <p id="check-next"></p>
+          <button id="check-cancel" type="button" hidden>Cancel check</button>
+        </section>
         <div id="actions" hidden>
           <button id="break" class="dial-button primary" type="button" aria-label="Take a break">
             <span class="dial-icon" aria-hidden="true">Ⅱ</span><span>Break</span>
@@ -47,6 +52,8 @@
               <button id="intention-close" class="close" type="submit" aria-label="Close and save intention">×</button>
             </div>
           </form>
+          <label for="model">Model</label>
+          <select id="model"><option value="flash_lite">Gemini 3.5 Flash-Lite</option><option value="flash">Gemini 3.8 Flash</option></select>
         </div>
         <p id="status" role="status"></p>
       </main>

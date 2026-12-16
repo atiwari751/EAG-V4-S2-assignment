@@ -217,6 +217,12 @@ input {
   .compartment { transition: none; }
 }
 
-#agent-open { border: 1px solid #8e5c2c; border-radius: 12px; background: #fff1c7; color: #4e2a15; font: 700 2.6cqw Georgia, serif; padding: 1cqw 2cqw; cursor: pointer; }
 
-main { grid-template-rows: 9cqw 23cqw 8cqw 18cqw 9cqw; gap: 1cqw; }
+main.has-check { grid-template-rows: 9cqw 12cqw 31cqw 15cqw 9cqw; gap: 1cqw; }
+#check-panel { width: 68%; min-height: 0; overflow: auto; padding: 0 1cqw; color: #4f321a; }
+#check-panel p { margin: .3cqw 0; }
+#check-status { font: 700 3.1cqw/1.1 Georgia, serif; text-transform: capitalize; }
+#check-explanation, #check-next { font: 2.8cqw/1.2 system-ui, sans-serif; }
+#check-next { font-style: italic; }
+#check-cancel { border: 0; background: transparent; color: #694728; text-decoration: underline; font: 2.7cqw system-ui, sans-serif; cursor: pointer; }
+#model { max-width: 100%; margin-top: 1cqw; font: 2.8cqw system-ui, sans-serif; }

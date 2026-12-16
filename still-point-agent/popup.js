@@ -35,6 +35,9 @@ function render(next) {
   el("detail").title = intention;
   el("detail").hidden = !intention || phase !== "reminder";
   el("actions").hidden = false;
+  const showCheck = phase === "reminder" && new URLSearchParams(location.search).has("check");
+  el("check-panel").hidden = !showCheck;
+  document.querySelector("main").classList.toggle("has-check", showCheck);
   el("settings").hidden = false;
   el("break").disabled = phase === "break";
   el("back").disabled = tabId === null;
@@ -99,6 +102,8 @@ function saveInterval() {
 
 async function closeWatch() {
   if (closing) return;
+  checkPort?.postMessage({ type: "cancel" });
+  checkPort?.disconnect();
   closing = true;
   const saved = await closeEditor(false);
   if (!saved && state) {
@@ -132,9 +137,10 @@ el("interval-form").addEventListener("submit", event => {
   intervalField.blur();
 });
 intervalField.addEventListener("change", saveInterval);
-el("break").addEventListener("click", () => request("take-break"));
-el("keep").addEventListener("click", () => request("keep-going"));
+el("break").addEventListener("click", () => { checkPort?.postMessage({ type: "cancel" }); request("take-break"); });
+el("keep").addEventListener("click", () => { checkPort?.postMessage({ type: "cancel" }); request("keep-going"); });
 el("back").addEventListener("click", async () => {
+  checkPort?.postMessage({ type: "cancel" });
   const next = await request("back");
   if (next?.tabId != null) closeWatch();
 });
@@ -154,7 +160,47 @@ request("get");
 setInterval(tick, 250);
 if (window.parent !== window) window.parent.postMessage("still-point-ready", "*");
 
-el("agent-open").addEventListener("click", async () => {
-  const result = await chrome.runtime.sendMessage({ type: "open-agent" });
-  el("status").textContent = result?.error || "";
+const checkParams = new URLSearchParams(location.search);
+const checkId = checkParams.get("check");
+let checkPort;
+if (checkId) {
+  checkPort = chrome.runtime.connect({ name: "watch" });
+  checkPort.onMessage.addListener(progress => {
+    if (progress.checkId !== checkId) return;
+    const status = el("check-status");
+    const explanation = el("check-explanation");
+    const next = el("check-next");
+    const cancel = el("check-cancel");
+    if (progress.type === "waiting" || progress.type === "attempt") {
+      status.textContent = progress.message;
+      explanation.textContent = "";
+      next.textContent = "";
+      cancel.hidden = false;
+    }
+    if (progress.type === "preview") {
+      status.textContent = "Preview — checking…";
+      explanation.textContent = progress.text;
+      cancel.hidden = false;
+    }
+    if (progress.type === "complete") {
+      status.textContent = progress.answer.assessment.replaceAll("_", " ") + (progress.attempt === 2 ? " · corrected" : "");
+      explanation.textContent = progress.answer.explanation;
+      next.textContent = progress.answer.next_step;
+      cancel.hidden = true;
+    }
+    if (progress.type === "invalid" || progress.type === "error" || progress.type === "cancelled") {
+      status.textContent = progress.message;
+      explanation.textContent = "";
+      next.textContent = "";
+      cancel.hidden = true;
+    }
+  });
+  checkPort.onDisconnect.addListener(() => { checkPort = null; });
+}
+el("check-cancel").addEventListener("click", () => {
+  checkPort?.postMessage({ type: "cancel" });
+  el("check-status").textContent = "Cancelled.";
+  el("check-cancel").hidden = true;
 });
+chrome.storage.local.get("model").then(({ model = "flash_lite" }) => { el("model").value = model; });
+el("model").addEventListener("change", () => request("set-model", { model: el("model").value }));

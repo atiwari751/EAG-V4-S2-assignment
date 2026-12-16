@@ -2,3 +2,5 @@ still-point/
 .env
 HANDOFF.md
 .DS_Store
+
+still-point-agent/gemini-key.txt
